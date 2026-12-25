@@ -1,0 +1,50 @@
+# Compiles the Xcode project that tools/release.py put on a draft release into an UNSIGNED iPhone app.
+name: iPhone build
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release that holds iphone_xcode_project.zip
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Get the Xcode project
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          gh release download "$TAG" -p iphone_xcode_project.zip
+          mkdir ios && unzip -q iphone_xcode_project.zip -d ios && ls -la ios
+
+      - name: Compile without signing
+        run: |
+          set -euo pipefail
+          xcodebuild -version
+          cd "$RUNNER_TEMP/ios"
+          xcodebuild -project HQFrontline.xcodeproj -scheme HQFrontline -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build | tail -60
+
+      - name: Pack the .ipa
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/ios"
+          app="build/Build/Products/Release-iphoneos/HQFrontline.app"
+          test -f "$app/HQFrontline.pck"
+          lipo -info "$app/HQFrontline"
+          mkdir Payload && cp -R "$app" Payload/
+          # the pack stays unpacked inside, so that a patch can take parts out of it
+          zip -qry -n .pck HQFrontline_iPhone_unsigned.ipa Payload
+          ls -la HQFrontline_iPhone_unsigned.ipa
+          gh release upload "$TAG" HQFrontline_iPhone_unsigned.ipa --clobber
